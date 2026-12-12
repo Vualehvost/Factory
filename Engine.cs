@@ -13,9 +13,14 @@ public class RunSession
     public Dictionary<string, BuyerModel> Buyers { get; } = new();
     public List<RobotSpec> AllRobotSpecs { get; } = new();
     public Dictionary<string, int> ItemArrivalTick { get; } = new();
+    // Predictions are used for planning only; the arena snapshot remains authoritative.
+    public Dictionary<string, RobotSpec> PendingProduction { get; } = new();
+    public Dictionary<string, string> PendingOffers { get; } = new();
+    public Dictionary<string, (string BuyerId, RobotSpec Spec)> PendingOfferSpecs { get; } = new();
 
     private int _lastSeq = -1;
     private EventResponse _lastResponse = new();
+    private readonly Dictionary<int, EventResponse> _responses = new();
     private readonly object _lock = new();
 
     public RunSession(StartRequest config)
@@ -42,15 +47,46 @@ public class RunSession
     {
         lock (_lock)
         {
-            if (req.Seq == _lastSeq)
-                return _lastResponse;
+            if (_responses.TryGetValue(req.Seq, out var cached)) return cached;
+            // Do not roll back learning when an uncached stale event arrives.
+            if (req.Seq < _lastSeq) return new EventResponse();
+
+            foreach (var report in req.Report ?? new List<CommandReport>())
+            {
+                if (report.Ok || report.Cmd < 0 || report.Cmd >= _lastResponse.Commands.Count) continue;
+                var command = _lastResponse.Commands[report.Cmd];
+                if (command.Cmd == "start" && command.MachineId != null)
+                    PendingProduction.Remove(command.MachineId);
+                if (command.Cmd == "offer" && command.ItemId != null)
+                    PendingOffers.Remove(command.ItemId);
+            }
+            var activeMachines = req.State.Machines.Where(m => m.BusyUntil.HasValue).Select(m => m.Id).ToHashSet();
+            foreach (var id in PendingProduction.Keys.ToList())
+                if (!activeMachines.Contains(id)) PendingProduction.Remove(id);
+            var present = req.State.Storage.Items.Select(i => i.Id).ToHashSet();
+            foreach (var id in PendingOffers.Keys.ToList())
+                if (!present.Contains(id)) PendingOffers.Remove(id);
+            if (req.Event.Type == "sale_result")
+            {
+                var itemId = req.Event.ItemId ?? req.Event.Item?.Id;
+                if (itemId != null) PendingOffers.Remove(itemId);
+                else if (req.Event.BuyerId != null)
+                    foreach (var id in PendingOffers.Where(p => p.Value == req.Event.BuyerId).Select(p => p.Key).ToList())
+                        PendingOffers.Remove(id);
+            }
 
             var response = FactoryEngine.Decide(this, req);
+            foreach (var id in PendingOfferSpecs.Keys.ToList())
+                if (!PendingOffers.ContainsKey(id)) PendingOfferSpecs.Remove(id);
             _lastSeq = req.Seq;
             _lastResponse = response;
+            _responses[req.Seq] = response;
             return response;
         }
     }
+
+    public int Duration(string machineId, int fallback) =>
+        Config.Machines.FirstOrDefault(m => m.Id == machineId)?.Ops.FirstOrDefault()?.Duration ?? fallback;
 }
 
 public class BuyerModel
@@ -102,15 +138,14 @@ public class BuyerModel
             range.Confirmed = true;
             range.Refusals = 0;
 
-            // С учетом +-2% разброса оцениваем коридор базовой цены
-            double estBase = p;
-            range.Low = Math.Max(range.Low, estBase * 0.96);
-            range.High = Math.Min(range.High, estBase * 1.04);
+            // p = base * noise, noise in [0.98, 1.02]. Keep a cent for protocol rounding.
+            range.Low = Math.Max(range.Low, Math.Max(0, p - 0.01) / 1.02);
+            range.High = Math.Min(range.High, (p + 0.01) / 0.98);
 
             // Логический вывод для других типов этого же покупателя:
-            // Если цена >= 43, значит этот spec почти наверняка идеальный образец (d=0, Pmax >= 45).
+            // One mismatching attribute can still pay up to 75 * 0.60 * 1.02 = 45.90.
             // Тогда любой робот с d=2 (другой цвет И другие ручки) стоит строго 0!
-            if (p >= 43.0)
+            if (p - 0.01 > 45.90)
             {
                 foreach (var other in _ranges.Keys.ToList())
                 {
@@ -135,12 +170,11 @@ public class BuyerModel
             range.Refusals++;
             if (_lastOfferedPrice.TryGetValue(spec, out double attempted))
             {
-                range.High = Math.Min(range.High, attempted - 0.5);
+                // A refusal bounds the base price after accounting for a negative price shock.
+                range.High = Math.Min(range.High, (attempted + 0.01) / 0.98);
 
-                // Если цена была > 28 и нам отказали, значит это точно не d=0 (ведь Pmax >= 45 -> min 44.1),
-                // а при d=1 максимум возможного Pmax*f = 75 * 0.60 = 45.
-                // Если отказали при цене <= 13.0, значит цена равна 0 (это d=2)!
-                if (attempted <= 13.5)
+                // The cheapest d=1 match pays 45 * .30 * .98 = 13.23, before rounding.
+                if (attempted <= 13.0)
                 {
                     range.Low = 0;
                     range.High = 0;
@@ -169,16 +203,16 @@ public class BuyerModel
     {
         var r = _ranges[spec];
 
-        // Если знаем точную цену — продаём с запасом 2.5% вниз, чтобы не нарваться на случайный минус
+        // A successful sale bounds the base price; use its lower bound for a safe offer.
         if (r.Confirmed)
         {
-            if (r.High < 13.5) return (0.0, 0.0, 0.0);
-            double safePrice = Math.Floor((r.LastSoldPrice ?? r.Low) * 0.975);
-            return (r.LastSoldPrice ?? r.Low, Math.Max(13.0, safePrice), 0.98);
+            if (r.High < 13.0) return (0.0, 0.0, 0.0);
+            double safePrice = Math.Max(0, Math.Floor(r.Low * 0.98 * 100) / 100);
+            return ((r.Low + r.High) / 2, safePrice, 0.98);
         }
 
-        // Если верхняя граница уже упала ниже себестоимости (13.5), продавать нет смысла
-        if (r.High < 13.5)
+        // Below the minimum probe price this variant is no longer worth probing.
+        if (r.High < 13.0)
         {
             return (0.0, 0.0, 0.0);
         }
@@ -204,7 +238,8 @@ public class BuyerModel
 
         // Оценка ценности предложения (ожидаемая цена + ценность разведки)
         double midEstimate = (effLow + effHigh) * 0.5;
-        double explorationBonus = (ticksLeft > 50 && r.Refusals < 3) ? (effHigh - effLow) * 0.25 : 0.0;
+        // An untested high-value buyer must remain competitive with a known good one.
+        double explorationBonus = (ticksLeft > 50 && r.Refusals < 3) ? (effHigh - effLow) * 0.60 : 0.0;
         double score = midEstimate + explorationBonus;
 
         return (score, offerPrice, 0.5);
@@ -213,7 +248,7 @@ public class BuyerModel
     public double GetBestKnownOrPotentialPrice(RobotSpec spec)
     {
         var r = _ranges[spec];
-        if (r.Confirmed) return r.High < 13.5 ? 0.0 : (r.LastSoldPrice ?? r.Low);
+        if (r.Confirmed) return r.High < 13.5 ? 0.0 : (r.Low + r.High) / 2;
         if (r.High < 13.5) return 0.0;
         return (Math.Max(r.Low, 13.0) + r.High) * 0.5;
     }
@@ -267,7 +302,7 @@ public static class FactoryEngine
         return new DebugResponse
         {
             Beliefs = session.Buyers.Values.SelectMany(b => b.GetDebugBeliefs()).ToList(),
-            Note = "Direct range bisection + structural deduction"
+            Note = "Noise-aware ranges; pipeline-aware planning; buyer cooldown scheduling (v2)"
         };
     }
 
@@ -277,6 +312,12 @@ public static class FactoryEngine
         var state = req.State;
         int t = req.T;
         int ticksLeft = Math.Max(0, session.Config.Horizon - t);
+        int assembleTicks = session.Duration("m-assemble", 3);
+        int paintTicks = session.Duration("m-paint", 3);
+        int cutTicks = session.Duration("m-cut", 2);
+        int handleTicks = session.Duration("m-handles", 2);
+        int rawTicks = paintTicks + assembleTicks;
+        int fullTicks = cutTicks + rawTicks;
 
         // Запоминаем время появления предметов на складе, чтобы отслеживать залежавшиеся
         foreach (var item in state.Storage.Items)
@@ -285,14 +326,21 @@ public static class FactoryEngine
         }
 
         // 1. Обновление рынка по результатам сделки
-        if (req.Event.Type == "sale_result" && req.Event.BuyerId != null && req.Event.Item != null)
+        if (req.Event.Type == "sale_result" && req.Event.BuyerId != null)
         {
-            var color = req.Event.Item.GetColor();
-            var handles = req.Event.Item.GetHandles();
-            if (color != null && handles.HasValue && session.Buyers.TryGetValue(req.Event.BuyerId, out var buyerModel))
+            var item = req.Event.Item ?? state.Storage.Items.FirstOrDefault(i => i.Id == req.Event.ItemId);
+            RobotSpec? observed = item?.GetColor() is string color && item.GetHandles() is bool handles
+                ? new RobotSpec(color, handles) : null;
+            if (!observed.HasValue && req.Event.ItemId != null &&
+                session.PendingOfferSpecs.TryGetValue(req.Event.ItemId, out var pending) && pending.BuyerId == req.Event.BuyerId)
+                observed = pending.Spec;
+            if (!observed.HasValue)
+                foreach (var offer in session.PendingOfferSpecs.Values)
+                    if (offer.BuyerId == req.Event.BuyerId) { observed = offer.Spec; break; }
+            if (observed.HasValue && session.Buyers.TryGetValue(req.Event.BuyerId, out var buyerModel))
             {
                 buyerModel.UpdateFromSaleResult(
-                    new RobotSpec(color, handles.Value),
+                    observed.Value,
                     req.Event.Outcome ?? "refused",
                     req.Event.Price,
                     req.Event.Reason
@@ -300,15 +348,16 @@ public static class FactoryEngine
             }
         }
 
-        var availableItems = state.Storage.Items.ToList();
+        var availableItems = state.Storage.Items.Where(i => !session.PendingOffers.ContainsKey(i.Id)).ToList();
         var busyMachines = state.Machines
-            .Where(m => m.BusyUntil.HasValue && m.BusyUntil.Value > t)
+            .Where(m => m.BusyUntil.HasValue)
             .Select(m => m.Id)
             .ToHashSet();
         var busyBuyers = state.Buyers
-            .Where(b => b.CooldownUntil.HasValue && b.CooldownUntil.Value > t)
+            .Where(b => b.CooldownUntil.HasValue)
             .Select(b => b.Id)
             .ToHashSet();
+        foreach (var buyerId in session.PendingOffers.Values) busyBuyers.Add(buyerId);
         int freeStorage = state.Storage.Free;
 
         // 2. Приём поставок (supply)
@@ -317,7 +366,7 @@ public static class FactoryEngine
             var item = req.Event.Item;
             double price = req.Event.Price ?? 0;
 
-            if (ShouldAcceptSupply(item, price, availableItems, freeStorage, ticksLeft))
+            if (ShouldAcceptSupply(session, req, item, price, availableItems, freeStorage, ticksLeft))
             {
                 commands.Add(FactoryCommand.Accept(item.Id));
                 availableItems.Add(item);
@@ -354,10 +403,23 @@ public static class FactoryEngine
 
             int age = t - session.ItemArrivalTick.GetValueOrDefault(robot.Id, t);
 
+            double currentValue = bestBuyer == null ? 0 : bestScore;
+            double holdingFee = session.Config.StorageFee.GetValueOrDefault("robot", 0.5);
+            bool waitForBuyer = session.Buyers.Values.Any(buyer =>
+            {
+                if (!busyBuyers.Contains(buyer.BuyerId)) return false;
+                int delay = (state.Buyers.FirstOrDefault(b => b.Id == buyer.BuyerId)?.CooldownUntil ?? t) - t;
+                return delay > 0 && delay <= ticksLeft && freeStorage > 1 &&
+                    buyer.EvaluateOffer(spec, ticksLeft).ExpectedValue - delay * holdingFee > currentValue + 2.0;
+            });
+            if (waitForBuyer) continue;
+
             if (bestBuyer != null)
             {
                 commands.Add(FactoryCommand.Offer(bestBuyer, robot.Id, bestMinPrice));
                 session.Buyers[bestBuyer].RecordOfferAttempt(spec, bestMinPrice);
+                session.PendingOffers[robot.Id] = bestBuyer;
+                session.PendingOfferSpecs[robot.Id] = (bestBuyer, spec);
                 busyBuyers.Add(bestBuyer);
                 availableItems.Remove(robot);
             }
@@ -376,7 +438,7 @@ public static class FactoryEngine
         // 4. Запуск станков
 
         // 4.1. Сборка (m-assemble): окрашенный body + control -> robot
-        if (!busyMachines.Contains("m-assemble") && ticksLeft >= 4)
+        if (!busyMachines.Contains("m-assemble") && ticksLeft >= assembleTicks)
         {
             var paintedBodies = availableItems
                 .Where(i => i.Kind == "body" && i.GetColor() != null)
@@ -389,6 +451,7 @@ public static class FactoryEngine
             {
                 var body = paintedBodies[0];
                 commands.Add(FactoryCommand.Start("m-assemble", "assemble", body.Id, control.Id));
+                session.PendingProduction["m-assemble"] = new RobotSpec(body.GetColor()!, body.GetHandles() ?? false);
                 busyMachines.Add("m-assemble");
                 availableItems.Remove(body);
                 availableItems.Remove(control);
@@ -396,8 +459,29 @@ public static class FactoryEngine
             }
         }
 
-        // 4.2. Покраска (m-paint)
-        if (!busyMachines.Contains("m-paint") && ticksLeft >= 7)
+        // 4.2. Установка ручек (m-handles): БЕЗ принудительного добавления!
+        if (!busyMachines.Contains("m-handles") && ticksLeft >= handleTicks + rawTicks)
+        {
+            var rawBody = availableItems.FirstOrDefault(i =>
+                i.Kind == "body" && i.GetColor() == null && (i.GetHandles() == false));
+
+            if (rawBody != null)
+            {
+                double maxWithHandles = specDemand.Where(x => x.Key.Handles).Select(x => x.Value).DefaultIfEmpty(0).Max();
+                double maxWithoutHandles = specDemand.Where(x => !x.Key.Handles).Select(x => x.Value).DefaultIfEmpty(0).Max();
+
+                // Reserve the body before paint when the handle variant covers its extra cost.
+                if (maxWithHandles > 18.0 && maxWithHandles > maxWithoutHandles + 2.0)
+                {
+                    commands.Add(FactoryCommand.Start("m-handles", "add-handles", rawBody.Id));
+                    busyMachines.Add("m-handles");
+                    availableItems.Remove(rawBody);
+                }
+            }
+        }
+
+        // 4.3. Покраска (m-paint)
+        if (!busyMachines.Contains("m-paint") && ticksLeft >= rawTicks)
         {
             var unpaintedBodies = availableItems
                 .Where(i => i.Kind == "body" && i.GetColor() == null)
@@ -427,40 +511,15 @@ public static class FactoryEngine
                 if (bestBody != null)
                 {
                     commands.Add(FactoryCommand.Start("m-paint", $"paint-{bestColor}", bestBody.Id));
+                    session.PendingProduction["m-paint"] = new RobotSpec(bestColor, bestBody.GetHandles() ?? false);
                     busyMachines.Add("m-paint");
                     availableItems.Remove(bestBody);
                 }
             }
         }
 
-        // 4.3. Установка ручек (m-handles): БЕЗ принудительного добавления!
-        if (!busyMachines.Contains("m-handles") && ticksLeft >= 9)
-        {
-            var rawBody = availableItems.FirstOrDefault(i =>
-                i.Kind == "body" && i.GetColor() == null && (i.GetHandles() == false));
-
-            if (rawBody != null)
-            {
-                double maxWithHandles = specDemand.Where(x => x.Key.Handles).Select(x => x.Value).DefaultIfEmpty(0).Max();
-                double maxWithoutHandles = specDemand.Where(x => !x.Key.Handles).Select(x => x.Value).DefaultIfEmpty(0).Max();
-
-                int countWithHandles = availableItems.Count(i => i.Kind == "body" && i.GetHandles() == true);
-                int countWithoutHandles = availableItems.Count(i => i.Kind == "body" && i.GetHandles() == false);
-
-                // Ставим ручки ТОЛЬКО если лучшие модели с ручками приносят больше денег (или сравнимо, когда без ручек уже есть запас)
-                if (maxWithHandles > 18.0 &&
-                    (maxWithHandles > maxWithoutHandles + 2.0 ||
-                     (maxWithHandles >= maxWithoutHandles - 3.0 && countWithHandles < countWithoutHandles)))
-                {
-                    commands.Add(FactoryCommand.Start("m-handles", "add-handles", rawBody.Id));
-                    busyMachines.Add("m-handles");
-                    availableItems.Remove(rawBody);
-                }
-            }
-        }
-
         // 4.4. Резка (m-cut): sheet -> raw body
-        if (!busyMachines.Contains("m-cut") && ticksLeft >= 11)
+        if (!busyMachines.Contains("m-cut") && ticksLeft >= fullTicks)
         {
             var sheet = availableItems.FirstOrDefault(i => i.Kind == "sheet");
             int currentBodies = availableItems.Count(i => i.Kind == "body");
@@ -494,9 +553,12 @@ public static class FactoryEngine
         return new EventResponse { Commands = commands };
     }
 
-    private static bool ShouldAcceptSupply(Item item, double price, List<Item> inventory, int freeStorage, int ticksLeft)
+    private static bool ShouldAcceptSupply(RunSession session, EventRequest req, Item item, double price, List<Item> inventory, int freeStorage, int ticksLeft)
     {
-        if (ticksLeft < 11) return false;
+        int assemble = session.Duration("m-assemble", 3);
+        int raw = session.Duration("m-paint", 3) + assemble;
+        int full = session.Duration("m-cut", 2) + raw;
+        if (ticksLeft < assemble) return false;
 
         int sheetsAndBodies = inventory.Count(i => i.Kind == "sheet" || i.Kind == "body");
         int controls = inventory.Count(i => i.Kind == "control");
@@ -507,6 +569,7 @@ public static class FactoryEngine
 
         if (item.Kind == "sheet")
         {
+            if (ticksLeft < full) return false;
             if (sheetsAndBodies >= 4) return false;
             if (freeStorage <= 2 && sheetsAndBodies > controls) return false;
             return price <= 6.0;
@@ -514,6 +577,12 @@ public static class FactoryEngine
 
         if (item.Kind == "control")
         {
+            bool canUseControl = ticksLeft >= full ||
+                inventory.Any(i => i.Kind == "body" && (i.GetColor() != null ? assemble : raw) <= ticksLeft) ||
+                req.State.Machines.Any(m => m.BusyUntil.HasValue &&
+                    new[] { "m-paint", "m-handles", "m-cut" }.Contains(m.Id) &&
+                    m.BusyUntil.Value - req.T + (m.Id == "m-paint" ? assemble : raw) <= ticksLeft);
+            if (!canUseControl) return false;
             if (controls >= 4) return false;
             if (freeStorage <= 2 && controls > sheetsAndBodies) return false;
             return price <= 5.0;
@@ -528,23 +597,23 @@ public static class FactoryEngine
 
         foreach (var spec in session.AllRobotSpecs)
         {
-            // Суммируем две лучшие оценки покупателей (учитывает случай, когда несколько покупателей хотят один тип)
+            // Score the marginal robot: already committed units take the best buyer slots.
             var prices = session.Buyers.Values
                 .Select(b => b.GetBestKnownOrPotentialPrice(spec))
                 .OrderByDescending(p => p)
                 .ToList();
 
-            double topPrice = prices.FirstOrDefault();
-            double secondPrice = prices.Skip(1).FirstOrDefault();
-            double demandScore = topPrice + secondPrice * 0.25;
-
-            // Штрафуем за уже произведённых или покрашенных роботов этого типа на складе
+            // Include paint and assembly jobs so the same robot is not planned twice.
             int inPipeline = inventory.Count(i =>
                 (i.Kind == "robot" || (i.Kind == "body" && i.GetColor() != null)) &&
                 i.GetColor() == spec.Color &&
                 (i.GetHandles() ?? false) == spec.Handles);
 
-            scores[spec] = demandScore - inPipeline * 30.0;
+            inPipeline += session.PendingProduction.Values.Count(s => s == spec);
+            double marginalPrice = prices.Count == 0 ? 0 : prices[Math.Min(inPipeline, prices.Count - 1)];
+            double holdingPenalty = Math.Max(0, inPipeline - prices.Count + 1) *
+                session.Config.BuyerCooldown * session.Config.StorageFee.GetValueOrDefault("robot", 0.5);
+            scores[spec] = marginalPrice - holdingPenalty;
         }
 
         return scores;
@@ -555,3 +624,4 @@ public static class FactoryEngine
         return session.Buyers.Values.All(b => b.GetBestKnownOrPotentialPrice(spec) < 13.5);
     }
 }
+
