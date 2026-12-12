@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17191c"><meta name="description" content="Локальная диспетчерская Factory: производство роботов, симуляция смены и модель спроса.">
+  <title>Factory v2 — диспетчерская производства</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css">
+  <script src="engine.js" defer></script><script src="app.js" defer></script>
+</head>
+<body>
+<svg class="icon-library" aria-hidden="true"><defs>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m9 5 10 7-10 7Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 6v12M16 6v12" stroke-width="4"/></symbol>
+  <symbol id="i-step" viewBox="0 0 24 24"><path d="m5 5 9 7-9 7Z" fill="currentColor" stroke="none"/><path d="M18 5v14" stroke-width="2.5"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="3" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0Zm6 9v4"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="i-cut" viewBox="0 0 24 24"><path d="M4 5h16v14H4ZM12 5v5m-4 3h8m-4-3v7M8 22h8"/></symbol>
+  <symbol id="i-handles" viewBox="0 0 24 24"><rect x="7" y="6" width="10" height="14" rx="2"/><path d="M7 10H3v7h4m10-7h4v7h-4M10 3h4"/></symbol>
+  <symbol id="i-paint" viewBox="0 0 24 24"><path d="m6 7 9 9m-3-15 3 3-9 9-3-3ZM15 16h6m-5-4 5-2m-5 10 5 2"/></symbol>
+  <symbol id="i-robot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="12" rx="3"/><path d="M12 3v5M2 12v5m20-5v5M9 20v2m6-2v2M9 12v2m6-2v2m-6 3h6"/><circle cx="12" cy="3" r="1"/></symbol>
+  <symbol id="i-sheet" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5Zm0 4 9 5 9-5M3 17l9 5 9-5"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4M10 10h4v4h-4Z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 3v17h17M8 15l4-5 4 2 5-7"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4v10l-9 4-9-4Zm0 0 9 5 9-5m-9 5v9M7 5l10 5v5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></symbol>
+</defs></svg>
+<a href="#main" class="skip-link">К содержимому</a>
+<header class="topbar">
+  <a class="brand" href="#production" aria-label="Factory, производство"><img src="assets/favicon.svg" width="35" height="35" alt=""><span>FACTORY<span class="brand-slash">/</span><small>CONTROL ROOM</small></span></a>
+  <nav class="main-nav" aria-label="Разделы">
+    <button class="nav-item active" data-view="production">Производство</button>
+    <button class="nav-item" data-view="analytics">Аналитика</button>
+    <button class="nav-item" data-view="demand">Модель спроса</button>
+    <button class="nav-item" data-view="journal">Журнал <span id="nav-log-count">0</span></button>
+  </nav>
+  <button class="button connect-button" id="open-connection"><svg><use href="#i-plug"/></svg><span>Подключить API</span></button>
+</header>
+<main id="main">
+  <section class="heading-row">
+    <div><div class="eyebrow"><span class="tiny-square"></span> АВТОНОМНОЕ ПРОИЗВОДСТВО РОБОТОВ</div><h1>Всё под <em>контролем.</em></h1><p class="heading-description">От первого листа металла до правильной сделки.</p></div>
+    <div class="shift-controls">
+      <div class="shift-context"><span class="source-label" id="source-label">Локальная симуляция</span><button class="plain-button seed-button" id="open-settings">seed <span id="seed-label">42</span><svg><use href="#i-settings"/></svg></button></div>
+      <div class="playback">
+        <button class="button primary play-button" id="play-button"><svg><use href="#i-pause"/></svg><span>Пауза</span></button>
+        <button class="icon-button" id="step-button" title="Выполнить один такт" aria-label="Выполнить один такт"><svg><use href="#i-step"/></svg></button>
+        <div class="speed-control" aria-label="Скорость симуляции"><button data-speed="1" class="active" aria-pressed="true">1×</button><button data-speed="2" aria-pressed="false">2×</button><button data-speed="4" aria-pressed="false">4×</button></div>
+        <button class="icon-button" id="reset-button" title="Новая смена" aria-label="Новая смена"><svg><use href="#i-reset"/></svg></button>
+      </div>
+    </div>
+  </section>
+  <div class="error-banner" id="error-banner" role="alert" hidden><svg><use href="#i-info"/></svg><span id="error-text"></span><button class="text-button" id="error-settings">Настройки</button></div>
+  <section class="metrics" aria-label="Показатели смены">
+    <div class="metric metric-profit"><div class="metric-label">Прибыль смены <svg><use href="#i-chart"/></svg></div><div class="metric-value"><span id="metric-profit">0,00</span><small>ед.</small></div><div class="metric-note" id="profit-note">Выручка за вычетом всех затрат</div></div>
+    <div class="metric"><div class="metric-label">Продано роботов <svg><use href="#i-robot"/></svg></div><div class="metric-value"><span id="metric-sold">0</span><small>шт.</small></div><div class="metric-note"><span id="metric-refused">0</span> отказов покупателей</div></div>
+    <div class="metric"><div class="metric-label">Станки в работе <svg><use href="#i-settings"/></svg></div><div class="metric-value"><span id="metric-busy">0</span><span class="value-secondary">/ 4</span><span class="mini-bars" id="busy-bars"><i></i><i></i><i></i><i></i></span></div><div class="metric-note">Приоритет покраске и сборке</div></div>
+    <div class="metric"><div class="metric-label">Загрузка склада <svg><use href="#i-box"/></svg></div><div class="metric-value"><span id="metric-storage">0</span><span class="value-secondary" id="metric-capacity">/ 12</span><div class="storage-ticks" id="storage-ticks"></div></div><div class="metric-note" id="storage-note">12 свободных мест</div></div>
+  </section>
+
+  <div id="view-production" class="view active">
+    <section class="production-panel" id="production-panel" aria-labelledby="production-title">
+      <div class="panel-top"><div><span class="section-kicker">LIVE VIEW</span><h2 id="production-title">Производственный контур</h2></div><div class="panel-top-right"><span class="run-state" id="run-state"><i></i><span>Линия запущена</span></span><button class="icon-button subtle" id="expand-button" title="Развернуть схему" aria-label="Развернуть схему"><svg><use href="#i-expand"/></svg></button></div></div>
+      <div class="production-layout">
+        <div class="scene-wrap">
+          <div class="scene-coordinate">FACTORY ENGINE <span>v2.0</span></div>
+          <svg id="factory-scene" class="factory-scene" viewBox="0 0 1100 410" role="group" aria-label="Интерактивная схема четырёх станков. Нажмите на станок, чтобы увидеть его состояние.">
+            <defs>
+              <pattern id="scene-grid" width="40" height="24" patternUnits="userSpaceOnUse" patternTransform="matrix(1 .5 -1 .5 0 0)"><path d="M40 0H0V24" fill="none" stroke="#34373c" stroke-width=".7"/></pattern>
+              <pattern id="belt-ribs" width="24" height="40" patternUnits="userSpaceOnUse"><path d="m0 0 60 32M-24 0 36 32" stroke="#555b62" stroke-width="2"/></pattern>
+              <linearGradient id="machine-front" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#434a52"/><stop offset="1" stop-color="#2e343b"/></linearGradient>
+              <linearGradient id="glass" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#151e27"/><stop offset="1" stop-color="#26323d"/></linearGradient>
+              <linearGradient id="paint-glass" x1="0" x2="1"><stop stop-color="#223c4f"/><stop offset="1" stop-color="#1d2b37"/></linearGradient>
+              <radialGradient id="floor-glow"><stop stop-color="#ff7547" stop-opacity=".08"/><stop offset="1" stop-color="#ff7547" stop-opacity="0"/></radialGradient>
+              <symbol id="scene-robot" viewBox="0 0 50 68"><path d="M22 4h6v9h-6Z" fill="#9ba5af"/><circle cx="25" cy="5" r="4" fill="#ffb397"/><rect x="9" y="14" width="32" height="24" rx="7" fill="currentColor"/><rect x="14" y="20" width="22" height="10" rx="4" fill="#20272e"/><path d="M19 24h3m6 0h3" stroke="#e5e9e9" stroke-width="2.5" stroke-linecap="round"/><rect x="12" y="41" width="26" height="18" rx="4" fill="currentColor"/><path d="M9 44H4v12h5m32-12h5v12h-5" fill="currentColor"/><path d="M17 60v6m16-6v6" stroke="#9ba5af" stroke-width="6"/><rect x="22" y="45" width="7" height="4" rx="1" fill="#26313a"/></symbol>
+              <symbol id="scene-body" viewBox="0 0 40 45"><rect x="5" y="4" width="30" height="36" rx="7" fill="currentColor"/><rect x="11" y="10" width="18" height="9" rx="3" fill="#2a343e"/><path d="M14 14h3m6 0h3" stroke="#aab7bf" stroke-width="2"/></symbol>
+            </defs>
+            <rect width="1100" height="410" fill="url(#scene-grid)" opacity=".55"/>
+            <ellipse cx="550" cy="250" rx="520" ry="155" fill="url(#floor-glow)"/>
+            <g opacity=".6" stroke="#666d75" fill="none"><path d="M58 90V65h40M1002 65h40v25M58 328v25h40M1002 353h40v-25"/></g>
+            <!-- The shared conveyor. Its motion pauses with the simulation. -->
+            <g class="conveyor"><path d="M32 248h962l72 37H104Z" fill="#41474d" stroke="#6a737c" stroke-width="1"/><path d="M32 248h962l72 37H104Z" fill="url(#belt-ribs)" opacity=".75"/><path d="M104 285h962v17H104Z" fill="#262c32" stroke="#474f57"/><path d="m32 248 72 37v17l-72-37Z" fill="#242a30"/><path d="M149 302v23m854-23v23M390 302v23m370-23v23" stroke="#5d656d" stroke-width="8"/><path d="M125 291h915" stroke="#e5a078" stroke-width="2" stroke-dasharray="2 16" class="belt-motion" opacity=".7"/></g>
+            <g class="supply-dock"><path d="m43 223 42-20 41 21-42 21Z" fill="#89929a"/><path d="m43 223 41 22v14l-41-22Z" fill="#4c565f"/><path d="m84 245 42-21v14l-42 21Z" fill="#66727c"/><path d="m43 230 41 22 42-21m-83 5 41 22 42-21" fill="none" stroke="#1c252d"/><text x="45" y="390" class="scene-label muted">СЫРЬЁ</text></g>
+            <g class="station" data-machine="m-cut" role="button" tabindex="0" aria-label="Станок резки: показать состояние" transform="translate(128 80)">
+              <ellipse cx="94" cy="195" rx="92" ry="20" class="station-halo"/>
+              <path d="M0 140h140l44 23H44Z" fill="#59626b"/><path d="M44 163h140v22H44Z" fill="#2b323a"/><path d="M0 140l44 23v22L0 162Z" fill="#363e47"/>
+              <path d="M12 16h114l34 18H46Z" fill="#737d88"/><path d="m12 16 34 18v110l-34-18Z" fill="#353d46"/><path d="M46 34h114v110H46Z" fill="url(#machine-front)" stroke="#66717b"/>
+              <rect x="61" y="48" width="84" height="70" rx="3" fill="url(#glass)" stroke="#151c23" stroke-width="3"/>
+              <g class="cut-motion"><path d="M77 61h49m-25 0v34" stroke="#8a949e" stroke-width="6"/><path d="M101 94v18" stroke="#ff885b" stroke-width="2"/><path d="m95 110 6-2 7 3m-7-3-3 5m3-5 4 7" stroke="#ffc69c" stroke-width="1.5"/></g>
+              <path d="m72 105 27-10 31 16-28 8Z" fill="#82919b"/><path d="M63 131h21" stroke="#ff895c" stroke-width="4"/><circle class="station-led" cx="144" cy="133" r="3"/>
+              <path d="M25 35v64m0 7v9" stroke="#626e79" stroke-width="3"/><text x="64" y="250" class="station-name">Резка</text><text x="64" y="272" class="station-caption">Лист → корпус</text>
+            </g>
+            <g class="station" data-machine="m-handles" role="button" tabindex="0" aria-label="Установка ручек: показать состояние" transform="translate(356 80)">
+              <ellipse cx="94" cy="195" rx="92" ry="20" class="station-halo"/>
+              <path d="M0 140h140l44 23H44Z" fill="#59626b"/><path d="M44 163h140v22H44Z" fill="#2b323a"/><path d="M0 140l44 23v22L0 162Z" fill="#363e47"/>
+              <path d="M25 58h14v84H25Z" fill="#4a5661"/><path d="M25 58 47 46h13v13L39 71Z" fill="#87919a"/>
+              <path d="M128 37h15v109h-15Z" fill="#4b5661"/><path d="m128 37 15-8 13 7-13 9Z" fill="#a0a9b0"/>
+              <path d="M42 43h93v17H42Z" fill="#67737e"/><path d="m42 43 14-9h93l-14 9Z" fill="#9ba5ac"/>
+              <g class="handle-motion"><path d="M80 60v30" stroke="#b4bec5" stroke-width="11"/><path d="m69 89 11 8 13-7" fill="none" stroke="#ff986e" stroke-width="6"/></g>
+              <use href="#scene-body" x="66" y="96" width="40" height="45" color="#a4b1b8"/>
+              <rect x="113" y="114" width="38" height="27" rx="3" fill="#252f38" stroke="#73828c"/><path d="M121 123h16m-16 7h8" stroke="#99d4ba" stroke-width="2"/><circle class="station-led" cx="143" cy="151" r="3"/>
+              <text x="55" y="250" class="station-name">Установка ручек</text><text x="55" y="272" class="station-caption">Опциональный этап</text>
+            </g>
+            <g class="station selected" data-machine="m-paint" role="button" tabindex="0" aria-label="Покраска: показать состояние" transform="translate(588 80)">
+              <ellipse cx="94" cy="195" rx="92" ry="20" class="station-halo"/>
+              <path d="M0 140h140l44 23H44Z" fill="#59626b"/><path d="M44 163h140v22H44Z" fill="#2b323a"/><path d="M0 140l44 23v22L0 162Z" fill="#363e47"/>
+              <path d="M12-5h114l34 18H46Z" fill="#7b8791"/><path d="m12-5 34 18v131l-34-18Z" fill="#38434e"/><path d="M46 13h114v131H46Z" fill="url(#machine-front)" stroke="#72818c"/>
+              <rect x="59" y="29" width="88" height="91" rx="2" fill="url(#paint-glass)" stroke="#151e26" stroke-width="3"/>
+              <use href="#scene-body" class="paint-body" x="87" y="67" width="38" height="46" color="#79b4dd"/>
+              <path d="M69 40v47l11 6" fill="none" stroke="#91a3b2" stroke-width="5"/><g class="paint-motion" fill="#7ebcea"><circle cx="85" cy="94" r="2"/><circle cx="93" cy="90" r="2"/><circle cx="90" cy="100" r="2"/><circle cx="98" cy="96" r="1.5"/></g>
+              <path d="M67 130h12m7 0h12m7 0h12" stroke-width="4" stroke-linecap="round" stroke="#ff9c73"/><circle class="station-led" cx="143" cy="131" r="3"/>
+              <path d="M69 1h35" stroke="#ccd4d9" stroke-width="3"/><text x="63" y="250" class="station-name">Покраска</text><text x="63" y="272" class="station-caption">Три цвета, один выбор</text>
+            </g>
+            <g class="station" data-machine="m-assemble" role="button" tabindex="0" aria-label="Сборка: показать состояние" transform="translate(820 80)">
+              <ellipse cx="94" cy="195" rx="92" ry="20" class="station-halo"/>
+              <path d="M0 140h140l44 23H44Z" fill="#59626b"/><path d="M44 163h140v22H44Z" fill="#2b323a"/><path d="M0 140l44 23v22L0 162Z" fill="#363e47"/>
+              <path d="m17 130 27-14 37 18-27 14Z" fill="#707b84"/><path d="M41 128v-33" stroke="#bc593a" stroke-width="18"/><g class="arm-motion"><path d="m41 94 18-49 42 21" stroke="#f28355" stroke-width="15" stroke-linecap="round" fill="none"/><path d="m98 66 8 25" stroke="#b96646" stroke-width="12"/><circle cx="59" cy="45" r="9" fill="#a2aab0"/><circle cx="59" cy="45" r="4" fill="#333c45"/><path d="m103 91-8 13m8-13 11 9" stroke="#bdc7cb" stroke-width="4"/></g>
+              <use href="#scene-robot" x="104" y="77" width="43" height="60" color="#ff9b72"/>
+              <path d="m94 139 45 2 20 10-44-2Z" fill="#596b76"/><circle class="station-led" cx="153" cy="165" r="3"/>
+              <text x="65" y="250" class="station-name">Сборка</text><text x="65" y="272" class="station-caption">Корпус + контроллер</text>
+            </g>
+            <g class="travel-item travel-a"><use href="#scene-body" x="320" y="230" width="26" height="29" color="#a8b6bf"/></g>
+            <g class="travel-item travel-b"><use href="#scene-body" x="754" y="239" width="26" height="29" color="#7fb7e0"/></g>
+            <text x="1020" y="390" class="scene-label muted" text-anchor="end">ГОТОВЫЙ РОБОТ</text>
+          </svg>
+          <div class="scene-footer"><span><span class="legend-line"></span> Нажмите на станок для деталей</span><span class="scene-legend"><i class="working-dot"></i> В работе <i class="idle-dot"></i> Ожидает</span></div>
+        </div>
+        <aside class="machine-inspector" aria-label="Состояние выбранного станка">
+          <div class="inspector-top"><div class="machine-symbol" id="machine-symbol"><svg><use href="#i-paint"/></svg></div><span class="tag" id="machine-status">Ожидает</span></div>
+          <span class="machine-id" id="machine-id">M-PAINT</span><h3 id="machine-name">Покраска</h3><p id="machine-description">Выбирает цвет корпуса с учётом ожидаемого спроса.</p>
+          <div class="operation-box"><span class="micro-label">ТЕКУЩАЯ ОПЕРАЦИЯ</span><strong id="machine-operation">Ожидание корпуса</strong><div class="operation-progress"><span id="machine-progress"></span></div><div class="operation-timing"><span id="machine-timing">Станок свободен</span><span id="machine-duration">3 такта</span></div></div>
+          <div class="inspector-stat"><span>Завершено операций</span><strong id="machine-completed">0</strong></div><div class="inspector-stat"><span>Загрузка за смену</span><strong id="machine-utilization">0%</strong></div>
+          <div class="inspector-tip"><svg><use href="#i-info"/></svg><span id="machine-tip">Узкое место: алгоритм запускает покраску в первую очередь.</span></div>
+        </aside>
+      </div>
+      <div class="timeline"><div class="timeline-label"><span class="tick-label">ТАКТ <strong id="tick-value">000</strong><span id="tick-horizon">/ 600</span></span><span id="shift-label">Начало смены</span></div><div class="timeline-track"><span id="timeline-progress"></span></div></div>
+    </section>
+    <div class="bottom-grid">
+      <section class="panel profit-panel"><div class="panel-heading"><div><span class="section-kicker">ЭКОНОМИКА СМЕНЫ</span><h2>Каждое решение имеет цену</h2></div><div class="chart-switch"><button data-chart="profit" class="active">Прибыль</button><button data-chart="revenue">Выручка</button></div></div><div class="profit-chart" id="main-chart" role="img" aria-label="График прибыли по тактам"></div><div class="chart-footer"><span><i class="orange-dash"></i><span id="chart-caption">Прибыль после затрат</span></span><span id="chart-total">0,00 ед.</span></div></section>
+      <section class="panel inventory-panel"><div class="panel-heading"><div><span class="section-kicker">МАТЕРИАЛЬНЫЙ ПОТОК</span><h2>На складе</h2></div><span class="tag neutral" id="inventory-count">0 предметов</span></div><div class="inventory-filters" aria-label="Фильтр склада"><button class="active" data-inventory="all">Всё</button><button data-inventory="sheet">Листы</button><button data-inventory="control">Платы</button><button data-inventory="body">Корпуса</button><button data-inventory="robot">Роботы</button></div><div id="inventory-items" class="inventory-items"></div><div class="inventory-foot"><span>В станках</span><strong id="in-machines">0 предметов</strong><span class="foot-note">Место под результат зарезервировано</span></div></section>
+    </div>
+    <section class="market-strip"><div class="market-strip-title"><span class="section-kicker">РЫНОК</span><h2>Найти своего покупателя</h2><button class="text-button" data-view="demand">Открыть модель спроса</button></div><div class="buyer-previews" id="buyer-previews"></div></section>
+  </div>
+
+  <div id="view-analytics" class="view" hidden>
+    <div class="view-heading"><div><span class="section-kicker">ЭКОНОМИКА И ЭФФЕКТИВНОСТЬ</span><h2>Результат в деталях</h2><p>Все значения рассчитаны в текущей локальной арене.</p></div><button class="button secondary export-button"><svg><use href="#i-download"/></svg>Экспорт JSON</button></div>
+    <div class="analytics-layout"><section class="panel"><div class="panel-heading"><h3>Динамика прибыли</h3><span class="tag neutral" id="analytics-tick">0 тактов</span></div><div class="profit-chart large-chart" id="analytics-chart" role="img" aria-label="Прибыль за смену"></div></section><section class="panel cost-panel"><span class="section-kicker">БАЛАНС СМЕНЫ</span><h3>Из чего складывается прибыль</h3><div id="cost-breakdown"></div><div class="balance-total"><span>Чистая прибыль</span><strong id="balance-profit">0,00</strong></div></section></div>
+    <section class="panel utilization-panel"><div class="panel-heading"><div><span class="section-kicker">ПРОИЗВОДИТЕЛЬНОСТЬ</span><h3>Загрузка оборудования</h3></div><span class="muted">Доля тактов в работе</span></div><div id="utilization-grid" class="utilization-grid"></div></section>
+    <div class="analytics-summary" id="analytics-summary"></div>
+  </div>
+
+  <div id="view-demand" class="view" hidden>
+    <div class="view-heading"><div><span class="section-kicker">ОБУЧЕНИЕ НА КАЖДОЙ СДЕЛКЕ</span><h2>Не угадывать. Узнавать.</h2><p>Для каждого покупателя алгоритм уточняет цену шести вариантов робота.</p></div><span class="tag neutral" id="belief-source">Оценки LocalBot</span></div>
+    <div class="demand-explainer"><div><span class="explanation-mark">6</span><span>вариантов<br>цвет × ручки</span></div><p>Продажа сужает ценовую вилку. Отказ снижает её верхнюю границу. Чем меньше неопределённость, тем точнее следующее предложение.</p><div class="range-legend"><span><i class="known-range"></i> Узкая вилка</span><span><i class="unknown-range"></i> Неопределённость</span><span><i class="zero-range"></i> Не подходит</span></div></div>
+    <div id="demand-buyers" class="demand-grid"></div>
+    <p class="view-footnote"><svg><use href="#i-info"/></svg>Здесь показаны оценки алгоритма, а скрытые предпочтения покупателей остаются внутри эмулятора.</p>
+  </div>
+
+  <div id="view-journal" class="view" hidden>
+    <div class="view-heading"><div><span class="section-kicker">СОБЫТИЯ И РЕШЕНИЯ</span><h2>Вся смена, по тактам.</h2><p>Поставки, операции, сделки и отклонённые команды.</p></div><button class="button secondary export-button"><svg><use href="#i-download"/></svg>Экспорт JSON</button></div>
+    <section class="panel journal-panel"><div class="journal-toolbar"><div class="event-filters"><button data-event="all" class="active">Все события</button><button data-event="sale">Продажи</button><button data-event="machine">Станки</button><button data-event="supply">Поставки</button><button data-event="error">Ошибки</button></div><label class="search-box"><svg><use href="#i-search"/></svg><input id="log-search" type="search" placeholder="Поиск в журнале" aria-label="Поиск в журнале"></label></div><div class="table-scroll"><table><thead><tr><th>Такт</th><th>Событие</th><th>Детали</th><th class="numeric">Сумма, ед.</th></tr></thead><tbody id="log-body"></tbody></table></div><div class="journal-foot"><span id="log-count">0 событий</span><span>Последние 120 совпадений · полный журнал в экспорте</span></div></section>
+  </div>
+  <footer class="footer"><div><span class="footer-logo">F/</span><span>Factory <span class="footer-muted">· Локальная диспетчерская</span></span></div><span class="footer-note">Учебный эмулятор · протокол v1</span><a href="https://github.com/Vualehvost/Factory" target="_blank" rel="noopener noreferrer"><svg><use href="#i-code"/></svg>Vualehvost / Factory</a></footer>
+</main>
+
+<dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+  <form id="settings-form"><div class="dialog-heading"><div><span class="section-kicker">КОНФИГУРАЦИЯ СМЕНЫ</span><h2 id="settings-title">Настроить производство</h2></div><button type="button" class="icon-button" id="close-settings" aria-label="Закрыть настройки"><svg><use href="#i-close"/></svg></button></div>
+    <fieldset class="source-options"><legend>Кто принимает решения</legend><label class="source-option"><input type="radio" name="source" value="local" checked><span><strong>Локальный алгоритм v2</strong><small>Улучшенная стратегия. Работает без сервера.</small></span><svg><use href="#i-check"/></svg></label><label class="source-option"><input type="radio" name="source" value="api"><span><strong>Factory API</strong><small>Решения принимает подключённый C#-сервис.</small></span><svg><use href="#i-check"/></svg></label></fieldset>
+    <div id="api-fields" hidden><label class="field-label" for="api-url">Адрес API</label><div class="api-input-row"><input id="api-url" type="url" placeholder="http://localhost:4001" value="http://localhost:4001"><button type="button" class="button secondary" id="check-api">Проверить</button></div><p class="field-hint">API должен разрешать CORS. Для сайта по HTTPS используйте HTTPS-адрес API.</p><p id="api-check-result" class="api-check-result" role="status" hidden></p></div>
+    <div class="config-fields"><label class="field-label">Seed мира<input id="seed-input" type="number" min="1" max="999999" step="1" value="42" required></label><label class="field-label">Длительность смены<select id="horizon-input"><option value="300">300 тактов</option><option value="600" selected>600 тактов</option><option value="1200">1200 тактов</option></select></label></div>
+    <div class="settings-note"><svg><use href="#i-info"/></svg><p>Новая смена заменит текущую. Сохраните её через экспорт, если нужен журнал. При API-подключении создаётся отдельный runId; мир и события по-прежнему моделирует этот сайт.</p></div>
+    <p class="form-error" id="settings-error" role="alert" hidden></p><div class="dialog-footer"><button type="button" class="button secondary" id="settings-export"><svg><use href="#i-download"/></svg>Сохранить текущую</button><button type="submit" class="button primary" id="apply-settings">Начать новую смену</button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<noscript><div class="noscript">Для работы симуляции включите JavaScript в браузере.</div></noscript>
+</body>
+</html>
